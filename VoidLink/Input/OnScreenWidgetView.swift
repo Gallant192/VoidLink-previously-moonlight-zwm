@@ -165,9 +165,71 @@ import ObjectiveC.runtime
         }
     }
 
-    @objc public var buttonMode: ButtonMode = .slideToToggle
-    @objc private var tapToToggleFlag: Bool = true
-    
+    @objc public var buttonMode: ButtonMode = .slideToToggle {
+        didSet {
+            if oldValue == .tapToToggle, buttonMode != .tapToToggle, !tapToToggleFlag {
+                tapToToggleFlag = true // leaving Tap to toggle while on: turn it off (also clears the glow)
+            }
+        }
+    }
+    // true = the next tap turns the button on. false = the button is currently toggled on.
+    @objc private var tapToToggleFlag: Bool = true {
+        didSet {
+            if Thread.isMainThread { updateToggleActiveGlow() }
+            else { DispatchQueue.main.async { self.updateToggleActiveGlow() } }
+        }
+    }
+
+    // MARK: Glow while a Tap-to-toggle button is on
+
+    private static let toggleGlowAnimationKey = "toggleActiveGlowPulse"
+
+    private var isToggleActive: Bool {
+        buttonMode == .tapToToggle && !tapToToggleFlag
+    }
+
+    private var toggleGlowColor: UIColor {
+        if fillColorIndex > 0, fillColorIndex < Self.fillColorPalette.count {
+            return Self.fillColorPalette[fillColorIndex]
+        }
+        return .systemGreen
+    }
+
+    private func updateToggleActiveGlow() {
+        guard widgetType == WidgetTypeEnum.button else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if isToggleActive {
+            layer.shadowColor = toggleGlowColor.cgColor
+            layer.shadowOffset = .zero
+            layer.shadowRadius = 14
+            layer.shadowOpacity = 1
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+            if layer.animation(forKey: Self.toggleGlowAnimationKey) == nil {
+                let pulse = CABasicAnimation(keyPath: "shadowOpacity")
+                pulse.fromValue = 1.0
+                pulse.toValue = 0.45
+                pulse.duration = 0.8
+                pulse.autoreverses = true
+                pulse.repeatCount = .infinity
+                pulse.isRemovedOnCompletion = false
+                layer.add(pulse, forKey: Self.toggleGlowAnimationKey)
+            }
+        } else {
+            layer.removeAnimation(forKey: Self.toggleGlowAnimationKey)
+            layer.shadowOpacity = 0
+            layer.shadowPath = nil
+        }
+        CATransaction.commit()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if isToggleActive {
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+        }
+    }
+
     @objc public var sizeReference: Int = WidgetSizeReference.longSide.rawValue
     @objc public var baselineDiameter:CGFloat = 0
     private var baselineWidth:CGFloat = 0
@@ -188,7 +250,10 @@ import ObjectiveC.runtime
         .systemTeal, .systemBlue, .systemPurple, .systemPink, .white
     ]
     @objc public var fillColorIndex: Int = 0 {
-        didSet { applyFillColor() }
+        didSet {
+            applyFillColor()
+            if isToggleActive { updateToggleActiveGlow() }
+        }
     }
 
     private func applyFillColor() {
