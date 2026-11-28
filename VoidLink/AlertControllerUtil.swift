@@ -148,6 +148,21 @@ import UIKit
     @objc public static var autoCompletion:Bool = false
     @objc public static var isCountingDown:Bool = false
 
+    // Personal build: skip VoidLink's one-time "Tips" pop-ups (the ones with a "Got it!" or
+    // "This tip won't be shown again" button and no Cancel). Real questions and errors still show.
+    @objc public static var suppressOneTimeTips: Bool = true
+
+    private static func isOneTimeTip(buttonTitle: String, withCancel: Bool) -> Bool {
+        guard !withCancel else { return false }
+        let tipButtonTitles = [
+            LocalizationHelper.localizedString(forKey: "Got it!"),
+            LocalizationHelper.localizedString(forKey: "This tip won't be shown again"),
+            "Got it!",
+            "This tip won't be shown again"
+        ]
+        return tipButtonTitles.contains(buttonTitle)
+    }
+
     @objc class func showAlert(
         in viewController: UIViewController? = nil,
         title: String?,
@@ -158,6 +173,13 @@ import UIKit
         action: (() -> Void)? = nil,
         completion: (() -> Void)? = nil
     ) {
+        if suppressOneTimeTips && isOneTimeTip(buttonTitle: buttonTitle, withCancel: withCancel) {
+            // Behave as if the tip was shown and dismissed right away.
+            actionCancelled = false
+            action?()
+            completion?()
+            return
+        }
         var remainingSeconds = countdown
         let originalMessage = message
         let showsCountdownInButton = countdown > 0 &&
