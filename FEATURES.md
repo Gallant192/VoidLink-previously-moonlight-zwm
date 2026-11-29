@@ -24,6 +24,13 @@ Builds run on GitHub Actions on push; the IPA to install is the `VoidLink-sdk27.
   defaults to 32,767 min (never).
 
 ## Proposed — waiting for the user's go-ahead
+- **Trivia pop-up alert** (DMW random trivia event: big pop-up, fastest answer wins). Alert only —
+  the user answers by hand. Option A (recommended): PC-side Python watcher (screen capture + template
+  match on a screenshot of the pop-up) → push notification to the phone (ntfy app or Discord webhook);
+  works with the phone locked. Option B: VoidLink "Watch area" widget that samples a screen region of
+  the decoded video and vibrates/rings on change; only while the phone screen is on.
+- Ideas list offered 29 Nov 2026 (user hasn't picked yet): auto-reconnect + restore loops, disconnect
+  alert, loop stop timer, Stop-all button; later: random hold time, loop counter label, black screen mode.
 - **Longer connection timeout (error -106, laptop on Wi-Fi).** -106 = ENet peer timeout: the control
   stream got no reply for 10 s (`enet_peer_timeout(peer, 2, 10000, 10000)` in
   moonlight-common-c `src/ControlStream.c`, submodule from TrueZhuangJia/voidlink-c). Raising it to
