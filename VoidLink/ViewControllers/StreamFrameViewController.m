@@ -201,6 +201,9 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 - (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL restored))completionHandler {
     _isRestoringFromPiP = YES;
     _streamView.hidden = NO;
+#if !TARGET_OS_TV
+    [self scheduleLandscapeRestore];
+#endif
     if (self.imguiView) {
         self.imguiView.mtkView.hidden = NO;
         Log(LOG_I, @"Showing ImGui view for PiP restore.");
@@ -1748,6 +1751,9 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [Connection resetSysAudioPlaybackCooldown];
     appDidEnterBackgroundWithoutPip = false;
     PublicUtils.appDidEnterBackground = false;
+#if !TARGET_OS_TV
+    [self scheduleLandscapeRestore];
+#endif
     
     if(!PublicUtils.isIPhone){
         for(OnScreenWidgetView* widget in OnScreenWidgetView.mapping.allValues){
@@ -2524,6 +2530,35 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [self refreshStreamOrientationPolicyForWindow:window];
 }
 
+// Personal build: on the iPhone Duo (iOS 27 SDK) the stream sometimes comes back from the home screen
+// or Picture in Picture laid out in portrait even though only landscape is allowed. Ask for landscape again.
+- (void)restoreLandscapeIfNeeded {
+    if (!PublicUtils.isIPhone || _streamOrientationLockEnded) return;
+    UIWindow *window = self.viewIfLoaded.window ?: _deviceWindow;
+    if (!window || !window.windowScene) return;
+    CGSize size = window.bounds.size;
+    if (size.width >= size.height) return;
+    UIInterfaceOrientationMask allowed = [[UIApplication sharedApplication] supportedInterfaceOrientationsForWindow:window];
+    if (allowed & (UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown)) return;
+    if (@available(iOS 16.0, *)) {
+        [self refreshStreamOrientationPolicyForWindow:window];
+        UIWindowSceneGeometryPreferencesIOS *prefs =
+            [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];
+        [window.windowScene requestGeometryUpdateWithPreferences:prefs errorHandler:^(NSError *error) {
+            Log(LOG_W, @"Landscape restore refused: %@", error);
+        }];
+    }
+}
+
+- (void)scheduleLandscapeRestore {
+    for (NSNumber *delay in @[@0.1, @0.6]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [self restoreLandscapeIfNeeded];
+        });
+    }
+}
+
 - (void)endStreamOrientationLock {
     _streamOrientationLockEnded = YES;
     if (_streamOrientationMask == 0) return;
@@ -2572,6 +2607,9 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     }];
     
     [OnScreenWidgetView transitionWidgetsInView:self.view toSize:size coordinator:coordinator];
+#if !TARGET_OS_TV
+    if (size.height > size.width) [self scheduleLandscapeRestore];
+#endif
 
     dispatch_time_t delay = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC));
     dispatch_after(delay, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{

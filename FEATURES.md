@@ -9,12 +9,18 @@ Builds run on GitHub Actions on push; the IPA to install is the `VoidLink-sdk27.
 - Trigger interval sliders up to 10,000 ms.
 - Random autotap range (`6000~10000ms` in Autotap timer); turning autotap on defaults to Tap to toggle.
 - Button colour (Color row under Button mode in the layout editor).
+- Built 29 Nov 2026 (`builds/VoidLink-v5-glow-notips-sdk27.ipa`), not yet confirmed on the phone:
+  - Pulsing glow while a Tap-to-toggle button is on (button's colour, green by default).
+  - No one-time tip pop-ups: `AlertControllerUtil.showAlert` skips alerts with a "Got it!" /
+    "This tip won't be shown again" button and no Cancel (`suppressOneTimeTips`). Questions,
+    confirmations and errors still show.
 
 ## Done locally, not built yet (build when the user says so)
-- Pulsing glow while a Tap-to-toggle button is on (button's colour, green by default).
-- No one-time tip pop-ups: `AlertControllerUtil.showAlert` skips alerts with a "Got it!" /
-  "This tip won't be shown again" button and no Cancel (`suppressOneTimeTips`). Questions,
-  confirmations and errors still show.
+- **Picture in Picture / portrait fix (8 Dec 2026).** The stream sometimes came back from the home screen in portrait:
+  the Picture in Picture window was tall with black bars, and back in the app the video was squeezed into the middle
+  with the buttons moved. Turning the phone sideways fixed it. Fix: `restoreLandscapeIfNeeded` in
+  `StreamFrameViewController.m` asks iOS for landscape again when the app becomes active, when PiP closes,
+  and whenever the stream screen turns portrait. Not tested on the phone.
 
 ## Bookmarked — come back later
 - **Low-power AFK mode.** Locked-screen streaming keeps running because VoidLink has the iOS `audio`
