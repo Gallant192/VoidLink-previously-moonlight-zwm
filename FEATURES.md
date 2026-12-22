@@ -36,6 +36,8 @@ Builds run on GitHub Actions on push; the IPA to install is the `VoidLink-sdk27.
 - v1 (21 Dec 2026): tapping a file in the profile import picker did nothing on the FlareStore-signed copy. v2 opens files
   as copies, shows import errors, and lists .bin files placed in Files > On My iPhone > VoidLink Watch. The siren also
   works when notifications are blocked.
+- v3: alarm sound choice (Vibrate only, Soft chime, Siren, own audio file). Own files are added with the picker or pasted
+  into the app's folder in Files. Quiet alerts use a silent sound file, because notifications without a sound don't vibrate.
 
 ## Bookmarked — come back later
 - **Low-power AFK mode.** Locked-screen streaming keeps running because VoidLink has the iOS `audio`

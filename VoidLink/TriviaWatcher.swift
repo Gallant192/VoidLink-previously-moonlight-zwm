@@ -13,17 +13,18 @@ import AudioToolbox
 import CoreImage
 import Vision
 import UserNotifications
+import UniformTypeIdentifiers
 
-@objc public final class TriviaWatcher: NSObject, UNUserNotificationCenterDelegate {
+@objc public final class TriviaWatcher: NSObject, UNUserNotificationCenterDelegate, UIDocumentPickerDelegate {
     @objc public static let shared = TriviaWatcher()
 
     // MARK: Settings
 
     private static let areaKey = "triviaWatchArea"
     private static let keywordsKey = "triviaWatchKeywords"
+    private static let soundKey = "popupWatchSound"
     private static let popupID = "trivia-popup"
     private static let stoppedID = "trivia-stopped"
-    private static let testID = "trivia-test"
     private static let categoryID = "trivia-category"
     private static let stopActionID = "trivia-stop-alert"
 
@@ -44,6 +45,46 @@ import UserNotifications
                                       forKey: Self.areaKey)
             queue.async { self.resetDetection() }
         }
+    }
+
+    /// What the anti-macro alarm plays. The phone vibrates with every choice.
+    private enum AlarmSound: Equatable {
+        case vibrateOnly
+        case siren
+        case chime
+        case file(String)
+
+        init(stored: String?) {
+            switch stored {
+            case "vibrate": self = .vibrateOnly
+            case "chime": self = .chime
+            case let value? where value.hasPrefix("file:"): self = .file(String(value.dropFirst(5)))
+            default: self = .siren
+            }
+        }
+
+        var stored: String {
+            switch self {
+            case .vibrateOnly: return "vibrate"
+            case .siren: return "siren"
+            case .chime: return "chime"
+            case .file(let name): return "file:" + name
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .vibrateOnly: return "Vibrate only"
+            case .siren: return "Siren"
+            case .chime: return "Soft chime"
+            case .file(let name): return name
+            }
+        }
+    }
+
+    private var alarmSound: AlarmSound {
+        get { AlarmSound(stored: UserDefaults.standard.string(forKey: Self.soundKey)) }
+        set { UserDefaults.standard.set(newValue.stored, forKey: Self.soundKey) }
     }
 
     private var keywords: [String] {
@@ -101,6 +142,8 @@ import UserNotifications
     private var repeatCount = 0
     private var siren: AVAudioPlayer?
     private var alarmOverlay: AlarmOverlayView?
+    private var testNumber = 0
+    private weak var soundPresenter: UIViewController?
 
     // MARK: Video input
 
@@ -366,8 +409,8 @@ import UserNotifications
         prepareNotifications { allowed in
             if !allowed {
                 // The siren doesn't depend on notifications, so keep watching.
-                self.message(in: presenter, title: "Watching with the siren only",
-                             text: "Notifications are off or blocked, so there will be no banner and no warning if watching stops while the app is closed.")
+                self.message(in: presenter, title: "Watching without notifications",
+                             text: "Notifications are off or blocked, so there will be no banner or vibration from them, and no warning if watching stops while the app is closed.")
             }
             self.queue.async { self.resetDetection() }
             let startedAt = CACurrentMediaTime()
@@ -415,7 +458,7 @@ import UserNotifications
         let content = UNMutableNotificationContent()
         content.title = "Popup watch stopped"
         content.body = "It can't see the game, so it would miss an anti-macro check. Open the app."
-        content.sound = .default
+        content.sound = alarmSound == .vibrateOnly ? Self.silentNotificationSound : .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 60, repeats: false)
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: Self.stoppedID, content: content, trigger: trigger))
@@ -477,38 +520,175 @@ import UserNotifications
     }
 
     private func startSiren() {
-        do {
-            // Uses the stream's playback audio session, so it is heard in silent mode too.
-            let player = try AVAudioPlayer(data: Self.sirenSound)
-            player.numberOfLoops = -1
-            player.volume = 1
-            if !player.play() { NSLog("Popup watch could not play the siren") }
+        guard let player = makePlayer(for: alarmSound) else { return }
+        // Uses the stream's playback audio session, so it is heard in silent mode too.
+        player.numberOfLoops = -1
+        player.volume = 1
+        if player.play() {
             siren = player
-        } catch {
-            NSLog("Popup watch could not load the siren: %@", error.localizedDescription)
+        } else {
+            NSLog("Popup watch could not play the alarm")
         }
     }
 
-    /// One second of a two-tone siren as a 16-bit mono WAV file.
-    private static let sirenSound: Data = {
-        let rate = 22050
-        var samples = Data(capacity: rate * 2)
-        var phase = 0.0
-        for index in 0..<rate {
-            phase += (index < rate / 2 ? 960.0 : 1280.0) / Double(rate)
-            let value = Int16(sin(phase * 2 * .pi) >= 0 ? 24000 : -24000)
-            withUnsafeBytes(of: value.littleEndian) { samples.append(contentsOf: $0) }
+    private func makePlayer(for sound: AlarmSound) -> AVAudioPlayer? {
+        switch sound {
+        case .vibrateOnly:
+            return nil
+        case .siren:
+            return try? AVAudioPlayer(data: Self.sirenSound)
+        case .chime:
+            return try? AVAudioPlayer(data: Self.chimeSound)
+        case .file(let name):
+            // Fall back to the siren rather than missing the alert because the file is gone.
+            return (try? AVAudioPlayer(contentsOf: Self.soundFolder.appendingPathComponent(name)))
+                ?? (try? AVAudioPlayer(data: Self.sirenSound))
         }
+    }
+
+    private static let sampleRate = 22050
+
+    /// One second of a two-tone siren.
+    private static let sirenSound: Data = {
+        var phase = 0.0
+        return wavFile((0..<sampleRate).map { index in
+            phase += (index < sampleRate / 2 ? 960.0 : 1280.0) / Double(sampleRate)
+            return sin(phase * 2 * .pi) >= 0 ? 0.73 : -0.73
+        })
+    }()
+
+    /// Two gentle notes that fade out, then a pause.
+    private static let chimeSound: Data = wavFile((0..<(sampleRate * 2)).map { index in
+        let time = Double(index) / Double(sampleRate)
+        let first = sin(2 * .pi * 660 * time) * exp(-4 * time)
+        let second = time < 0.3 ? 0 : sin(2 * .pi * 880 * (time - 0.3)) * exp(-4 * (time - 0.3))
+        return 0.4 * (first + second)
+    })
+
+    /// 16-bit mono WAV file from samples between -1 and 1.
+    private static func wavFile(_ samples: [Double]) -> Data {
         var wav = Data()
         func append32(_ value: Int) { withUnsafeBytes(of: UInt32(value).littleEndian) { wav.append(contentsOf: $0) } }
         func append16(_ value: Int) { withUnsafeBytes(of: UInt16(value).littleEndian) { wav.append(contentsOf: $0) } }
-        wav.append(contentsOf: Array("RIFF".utf8)); append32(36 + samples.count)
+        wav.append(contentsOf: Array("RIFF".utf8)); append32(36 + samples.count * 2)
         wav.append(contentsOf: Array("WAVEfmt ".utf8)); append32(16)
-        append16(1); append16(1); append32(rate); append32(rate * 2); append16(2); append16(16)
-        wav.append(contentsOf: Array("data".utf8)); append32(samples.count)
-        wav.append(samples)
+        append16(1); append16(1); append32(sampleRate); append32(sampleRate * 2); append16(2); append16(16)
+        wav.append(contentsOf: Array("data".utf8)); append32(samples.count * 2)
+        for sample in samples {
+            let value = Int16(max(-1, min(1, sample)) * 32767)
+            withUnsafeBytes(of: value.littleEndian) { wav.append(contentsOf: $0) }
+        }
         return wav
+    }
+
+    /// A notification without a sound doesn't vibrate, so quiet alerts use a silent sound file.
+    private static let silentNotificationSound: UNNotificationSound = {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let folder = library.appendingPathComponent("Sounds", isDirectory: true)
+        let name = "popup-watch-silent.wav"
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try wavFile([Double](repeating: 0, count: sampleRate)).write(
+                to: folder.appendingPathComponent(name),
+                options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return UNNotificationSound(named: UNNotificationSoundName(name))
+        } catch {
+            return .default
+        }
     }()
+
+    // MARK: Choosing the alarm sound (main thread)
+
+    private static var documents: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
+    private static var soundFolder: URL {
+        documents.appendingPathComponent("AlarmSounds", isDirectory: true)
+    }
+
+    private static func audioFiles(in folder: URL) -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files
+            .filter { ["mp3", "m4a", "wav", "aac", "aif", "aiff", "caf"].contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private func chooseSound(from presenter: UIViewController) {
+        // Files pasted into the app's folder in the Files app count as added sounds.
+        for file in Self.audioFiles(in: Self.documents) { _ = addSound(file) }
+
+        let current = alarmSound
+        let menu = UIAlertController(title: "Alarm sound",
+                                     message: "The phone vibrates with every choice.\nNow: \(current.title)",
+                                     preferredStyle: .alert)
+        let sounds: [AlarmSound] = [.vibrateOnly, .chime, .siren]
+            + Self.audioFiles(in: Self.soundFolder).map { .file($0.lastPathComponent) }
+        for sound in sounds {
+            menu.addAction(UIAlertAction(title: (sound == current ? "\u{2713} " : "") + sound.title, style: .default) { _ in
+                self.alarmSound = sound
+                self.preview(sound)
+            })
+        }
+        menu.addAction(UIAlertAction(title: "Add my own sound", style: .default) { _ in
+            self.soundPresenter = presenter
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.audio], asCopy: true)
+            picker.delegate = self
+            presenter.present(picker, animated: true)
+        })
+        menu.addAction(UIAlertAction(title: "Close", style: .cancel))
+        presenter.present(menu, animated: true)
+    }
+
+    public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        let added = addSound(url)
+        if let name = added {
+            alarmSound = .file(name)
+            preview(.file(name))
+        }
+        // Wait for the file picker to close, otherwise the message is dropped.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            guard let presenter = self.soundPresenter else { return }
+            self.message(in: presenter,
+                         title: added == nil ? "That file can't be played" : "Alarm sound set",
+                         text: added ?? "Try an MP3, M4A or WAV file.")
+        }
+    }
+
+    /// Copies a playable file into the sounds folder and returns its name.
+    private func addSound(_ url: URL) -> String? {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let name = url.lastPathComponent
+        do {
+            let data = try Data(contentsOf: url)
+            _ = try AVAudioPlayer(data: data)
+            try FileManager.default.createDirectory(at: Self.soundFolder, withIntermediateDirectories: true)
+            // Readable while the phone is locked.
+            try data.write(to: Self.soundFolder.appendingPathComponent(name),
+                           options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return name
+        } catch {
+            NSLog("Popup watch could not add a sound: %@", error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// Plays a few seconds of the sound, unless a real alarm is going.
+    private func preview(_ sound: AlarmSound) {
+        guard repeatTimer == nil else { return }
+        AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
+        siren?.stop()
+        siren = makePlayer(for: sound)
+        siren?.play()
+        let player = siren
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            guard let player = player, self.siren === player, self.repeatTimer == nil else { return }
+            player.stop()
+            self.siren = nil
+        }
+    }
 
     private func showOverlay() {
         guard let window = StreamFrameViewController.sharedInstance()?.viewIfLoaded?.window else { return }
@@ -517,11 +697,13 @@ import UserNotifications
         alarmOverlay = overlay
     }
 
-    private func postPopupAlert(_ kind: PopupKind, text: String) {
+    private func postPopupAlert(_ kind: PopupKind, text: String, isTest: Bool = false) {
         let content = UNMutableNotificationContent()
         content.title = kind == .antiMacro ? "Anti-macro check: answer now" : "Popup in the game"
         content.body = kind == .antiMacro ? "Open the stream and type the answer." : String(text.prefix(300))
-        content.sound = .default
+        if isTest { content.body = "This is a test." }
+        // While the alarm is playing, a notification sound on top would only add noise.
+        content.sound = alarmSound == .vibrateOnly || siren != nil ? Self.silentNotificationSound : .default
         content.categoryIdentifier = Self.categoryID
         let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: [Self.popupID])
@@ -529,29 +711,33 @@ import UserNotifications
         AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
     }
 
-    /// Plays the real siren for a few seconds, after a delay so the phone can be locked first.
+    /// Runs the real alarm for a few seconds, after a delay so the phone can be locked first.
     private func scheduleTestAlert(from presenter: UIViewController) {
         prepareNotifications { allowed in
             if !allowed {
                 self.message(in: presenter, title: "Notifications are off or blocked",
-                             text: "Only the siren will play.")
+                             text: "The banner and its vibration won't appear.")
             }
-            let content = UNMutableNotificationContent()
-            content.title = "Anti-macro check: answer now"
-            content.body = "This is a test."
-            content.sound = .default
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false)
-            UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: Self.testID, content: content, trigger: trigger))
+            self.testNumber += 1
+            let number = self.testNumber
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                guard self.siren == nil else { return }
+                guard number == self.testNumber, self.repeatTimer == nil else { return }
+                self.endAlert()
                 self.startSiren()
                 self.showOverlay()
-                let testSiren = self.siren
-                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-                    guard let testSiren = testSiren, self.siren === testSiren else { return }
-                    self.endAlert()
+                self.postPopupAlert(.antiMacro, text: "", isTest: true)
+                let timer = Timer(timeInterval: 3, repeats: true) { [weak self] timer in
+                    guard let self = self else { return timer.invalidate() }
+                    self.repeatCount += 1
+                    if self.repeatCount >= 3 {
+                        self.endAlert()
+                    } else {
+                        self.postPopupAlert(.antiMacro, text: "", isTest: true)
+                    }
                 }
+                self.repeatCount = 0
+                RunLoop.main.add(timer, forMode: .common)
+                self.repeatTimer = timer
             }
         }
     }
@@ -594,6 +780,9 @@ import UserNotifications
             menu.addAction(UIAlertAction(title: "Start watching", style: .default) { _ in self.start(from: presenter) })
         }
         menu.addAction(UIAlertAction(title: "Set watch area", style: .default) { _ in self.chooseArea(from: presenter) })
+        menu.addAction(UIAlertAction(title: "Alarm sound: \(alarmSound.title)", style: .default) { _ in
+            self.chooseSound(from: presenter)
+        })
         menu.addAction(UIAlertAction(title: "Filter other popups by words", style: .default) { _ in
             self.editKeywords(from: presenter)
         })
@@ -602,7 +791,7 @@ import UserNotifications
             list.modalPresentationStyle = .overFullScreen
             presenter.present(list, animated: true)
         })
-        menu.addAction(UIAlertAction(title: "Test siren in 5 seconds", style: .default) { _ in
+        menu.addAction(UIAlertAction(title: "Test alarm in 5 seconds", style: .default) { _ in
             self.scheduleTestAlert(from: presenter)
         })
         menu.addAction(UIAlertAction(title: "Close", style: .cancel))
