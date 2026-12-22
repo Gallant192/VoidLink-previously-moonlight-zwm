@@ -90,7 +90,7 @@ import UniformTypeIdentifiers
         case trivia
     }
 
-    /// Fixed wording of the anti-macro popup. Two of them have to match, so a chat line can't set it off.
+    /// Fixed wording of the anti-macro popup. Any one of them sets off the alarm.
     private static let antiMacroPhrases = [
         "anti macro", "illegal macro", "macro program", "respond to the question", "respond to question",
         "input it correctly", "game will be shutdown", "account recovery", "remaining count", "please input the value"
@@ -199,7 +199,7 @@ import UniformTypeIdentifiers
             text.lowercased().filter { $0.isASCII && $0.isLetter }
         }
         let text = letters(lines.joined())
-        if antiMacroPhrases.filter({ text.contains(letters($0)) }).count >= 2 { return .antiMacro }
+        if antiMacroPhrases.contains(where: { text.contains(letters($0)) }) { return .antiMacro }
         return text.contains(letters(triviaPhrase)) ? .trivia : nil
     }
 
