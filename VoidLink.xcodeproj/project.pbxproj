@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		C893FD550000000000000011 /* USBStreamTunnel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C893FD550000000000000012 /* USBStreamTunnel.swift */; };
+		7A11D0002EF0000000000002 /* TriviaWatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11D0002EF0000000000001 /* TriviaWatcher.swift */; };
 		180E6E372E93BFDB0067C73A /* AlertControllerUtil.swift in Sources */ = {isa = PBXBuildFile; fileRef = 180E6E362E93BFDB0067C73A /* AlertControllerUtil.swift */; };
 		1817B61E2E6FD04D000D938D /* SafeTimer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1817B61D2E6FD04D000D938D /* SafeTimer.swift */; };
 		1829CE3F2E2154DF0074A99A /* SceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 1829CE3E2E2154DF0074A99A /* SceneDelegate.m */; };
@@ -364,6 +365,7 @@
 		C893FD550000000000000012 /* USBStreamTunnel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = USBStreamTunnel.swift; sourceTree = "<group>"; };
 		D33F11000000000000000013 /* Deeplink.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Deeplink.xcconfig; sourceTree = "<group>"; };
 		180345E02E819877004AF36F /* libopus-sim.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = "libopus-sim.a"; sourceTree = "<group>"; };
+		7A11D0002EF0000000000001 /* TriviaWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TriviaWatcher.swift; sourceTree = "<group>"; };
 		180E6E362E93BFDB0067C73A /* AlertControllerUtil.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertControllerUtil.swift; sourceTree = "<group>"; };
 		1817B61D2E6FD04D000D938D /* SafeTimer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafeTimer.swift; sourceTree = "<group>"; };
 		1829CE3D2E2154DF0074A99A /* SceneDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SceneDelegate.h; sourceTree = "<group>"; };
@@ -932,6 +934,7 @@
 				2A7113FE2F5A6C65001D852D /* UIAppView.swift */,
 				2A7114002F5A6C65001D852D /* GamepadNavigationIllustrationHud.swift */,
 				180E6E362E93BFDB0067C73A /* AlertControllerUtil.swift */,
+				7A11D0002EF0000000000001 /* TriviaWatcher.swift */,
 				1888C1902E24C2C800108730 /* AboutView.swift */,
 				1888C1912E24C33100108730 /* AboutViewController.swift */,
 				FB89463719F6473800339C8A /* Launch Screen.xib */,
@@ -1636,6 +1639,7 @@
 				18D43D7F2F050240008C326F /* PressureCurve.swift in Sources */,
 				18D43D812F050240008C326F /* PencilTipOffsetCalibrationViewController.swift in Sources */,
 				180E6E372E93BFDB0067C73A /* AlertControllerUtil.swift in Sources */,
+				7A11D0002EF0000000000002 /* TriviaWatcher.swift in Sources */,
 				98D5856D1C0EA79600F6CC00 /* TemporaryHost.m in Sources */,
 				FB89463519F646E200339C8A /* MainFrameViewController.m in Sources */,
 				FBD1C8E21A8AD71400C6703C /* Logger.m in Sources */,
@@ -2176,7 +2180,7 @@
 				MARKETING_VERSION = 0.0.1;
 				"OTHER_LDFLAGS[sdk=iphoneos*]" = "$(PROJECT_DIR)/libs/opus/lib/iOS/libopus.a";
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = "$(PROJECT_DIR)/libs/opus/lib/iOS-Sim/libopus.a";
-				PRODUCT_BUNDLE_IDENTIFIER = com.voidlink.tf.debug10.iOS;
+				PRODUCT_BUNDLE_IDENTIFIER = com.voidlink.tf.triviawatch.iOS;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE = "";
 				PROVISIONING_PROFILE_SPECIFIER = "";

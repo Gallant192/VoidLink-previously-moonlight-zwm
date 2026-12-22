@@ -22,6 +22,16 @@ Builds run on GitHub Actions on push; the IPA to install is the `VoidLink-sdk27.
   `StreamFrameViewController.m` asks iOS for landscape again when the app becomes active, when PiP closes,
   and whenever the stream screen turns portrait. Not tested on the phone.
 
+## Separate build: VoidLink Watch (branch `trivia-watch`, 21 Dec 2026)
+- Own app (`com.voidlink.tf.triviawatch.iOS`), installs next to the normal VoidLink. Includes the landscape fix.
+- Function button **Trivia Watch** (`TRIVIAWATCH`), code in `VoidLink/TriviaWatcher.swift`.
+- Stage 1: checks a chosen screen area about once a second, reads text on the phone (Vision), alerts every 4 s
+  while new text stays there, saves picture + text to Documents/TriviaWatch (last 100). Sends no input.
+- Warns if it stops seeing the game for about a minute. Not known yet: whether it keeps working with the phone locked.
+- Needs Frame Pacing = Queue Buffering.
+- Stage 2 (not started): answer automatically, once saved popups show the format. User says one answer gives
+  everyone the prize; suggested checking with DMW staff.
+
 ## Bookmarked — come back later
 - **Low-power AFK mode.** Locked-screen streaming keeps running because VoidLink has the iOS `audio`
   background mode; video drawing pauses but the PC keeps sending full-bitrate video (~9 GB/h at 20 Mbps).

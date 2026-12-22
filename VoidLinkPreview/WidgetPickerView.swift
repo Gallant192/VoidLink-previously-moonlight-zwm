@@ -585,6 +585,16 @@ struct WidgetPickerView: View {
 
     private let functionalButtonOptions: [FunctionalButtonOption] = [
         FunctionalButtonOption(
+            localizationKey: "Trivia Watch",
+            cmd: "TRIVIAWATCH",
+            tip: "Watch part of the screen and alert when a popup appears",
+            allowsKeyboardCombination: false,
+            allowsGamepadCombination: false,
+            allowsSkillCombo: false,
+            allowsShortcutCombo: false,
+            forcedComboMode: nil
+        ),
+        FunctionalButtonOption(
             localizationKey: "=settings",
             cmd: "SETTINGS",
             tip: LocalizationHelper.localizedString(forKey: "Expands setting menu during streaming"),

@@ -3518,6 +3518,10 @@ import ObjectiveC.runtime
         case "PENCILHOVER":
             if !self.isPencilProEnabled() {break}
             self.functionalWidgetDelegate?.disablePencilHover()
+        case "TRIVIAWATCH":
+            if let streamFrameVC = StreamFrameViewController.sharedInstance() {
+                TriviaWatcher.shared.showMenu(in: streamFrameVC)
+            }
         case "DISABLETOUCH":
             if let streamFrameVC = StreamFrameViewController.sharedInstance() {
                 streamFrameVC.touchDisabled = !streamFrameVC.touchDisabled

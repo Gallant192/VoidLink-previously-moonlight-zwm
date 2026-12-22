@@ -180,7 +180,8 @@ import UIKit
         "DISABLETILT",
         "DISABLETOUCH",
         "GAMEPADOVERLAY",
-        "PUSHTOTALK"
+        "PUSHTOTALK",
+        "TRIVIAWATCH"
     ]
     
     @objc public static let freeModeFunctionalButtons: [String] = [

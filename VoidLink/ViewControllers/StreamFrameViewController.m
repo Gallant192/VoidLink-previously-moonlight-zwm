@@ -1864,10 +1864,16 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
 - (void)disconnectRemoteSession {
     Log(LOG_I, @"Settings view disconnect the session in stream view");
+#if !TARGET_OS_TV
+    [[TriviaWatcher shared] stop];
+#endif
     [self returnToMainFrame];
 }
 
 - (void)disconnectAndQuitApp{
+#if !TARGET_OS_TV
+    [[TriviaWatcher shared] stop];
+#endif
     [self returnToMainFrame];
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
         sleep(2);

@@ -1357,6 +1357,10 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
                     return;
                 }
 
+#if !TARGET_OS_TV
+                [TriviaWatcher consumePixelBuffer:(CVPixelBufferRef)imageBuffer];
+#endif
+
                 // Retain the output buffer, without copying pixels. The existing
                 // serial processing queue also owns the AVSB format cache now.
                 CVPixelBufferRef pixelBuffer = CVPixelBufferRetain((CVPixelBufferRef)imageBuffer);
