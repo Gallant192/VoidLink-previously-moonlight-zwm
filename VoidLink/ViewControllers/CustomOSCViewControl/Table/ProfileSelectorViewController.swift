@@ -931,12 +931,45 @@ final class ProfileSelectorViewController: UIViewController, UICollectionViewDat
         _ = sender
 #else
         currentFileOperation = .importOperation
-        let picker = UIDocumentPickerViewController(documentTypes: ["public.item"], in: .open)
+        // Personal build: files the user put in this app's own folder can be imported without the
+        // system file picker, which may not respond in re-signed (sideloaded) apps.
+        let localFiles = profileFilesInAppFolder()
+        guard !localFiles.isEmpty else {
+            presentImportPicker()
+            return
+        }
+        let menu = UIAlertController(title: LocalizationHelper.localizedString(forKey: "Import"),
+                                     message: nil, preferredStyle: .alert)
+        for file in localFiles.prefix(6) {
+            menu.addAction(UIAlertAction(title: file.lastPathComponent, style: .default) { [weak self] _ in
+                self?.fileToProfiles(file)
+            })
+        }
+        menu.addAction(UIAlertAction(title: "Choose another file", style: .default) { [weak self] _ in
+            self?.presentImportPicker()
+        })
+        menu.addAction(UIAlertAction(title: LocalizationHelper.localizedString(forKey: "Cancel"), style: .cancel))
+        present(menu, animated: true)
+#endif
+    }
+
+#if !os(tvOS)
+    private func profileFilesInAppFolder() -> [URL] {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let files = (try? FileManager.default.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil)) ?? []
+        return files
+            .filter { $0.pathExtension.lowercased() == "bin" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private func presentImportPicker() {
+        // .import hands over a copy, which also works when the app has been re-signed.
+        let picker = UIDocumentPickerViewController(documentTypes: ["public.item", "public.data"], in: .import)
         picker.delegate = self
         picker.allowsMultipleSelection = false
         present(picker, animated: true)
-#endif
     }
+#endif
 
     @IBAction func restoreTapped(_ sender: Any?) {
         profilesManager.importDefaultTemplates()
@@ -1012,12 +1045,8 @@ final class ProfileSelectorViewController: UIViewController, UICollectionViewDat
     }
 
     private func fileToProfiles(_ sourceURL: URL) {
-        var restoreFailed = false
+        // False for copies and for the app's own files, which need no special access.
         let accessed = sourceURL.startAccessingSecurityScopedResource()
-        if !accessed {
-            restoreFailed = true
-        }
-
         defer {
             if accessed {
                 sourceURL.stopAccessingSecurityScopedResource()
@@ -1026,45 +1055,32 @@ final class ProfileSelectorViewController: UIViewController, UICollectionViewDat
 
         do {
             let fileData = try Data(contentsOf: sourceURL)
-            let profilePayloadData = try ProfileFileContainer.unpackedData(from: fileData)
-            // NSLog("profile file read: \(UInt32(fileData.count))")
-            let classes: [AnyClass] = [NSMutableData.self, NSMutableArray.self]
-            let profilesEncoded = try NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: profilePayloadData) as? NSMutableArray
-
-            let restoredAlert = UIAlertController(
-                title: LocalizationHelper.localizedString(forKey: ""),
-                message: LocalizationHelper.localizedString(forKey: "Pofiles imported"),
-                preferredStyle: .alert
-            )
-            let failedAlert = UIAlertController(
-                title: LocalizationHelper.localizedString(forKey: ""),
-                message: LocalizationHelper.localizedString(forKey: "Failed to import profiles"),
-                preferredStyle: .alert
-            )
-            let okAction = UIAlertAction(title: LocalizationHelper.localizedString(forKey: "OK"), style: .default)
-
-            if restoreFailed || profilesEncoded == nil {
-                failedAlert.addAction(okAction)
-                present(failedAlert, animated: true)
-            } else {
-                profilesManager.importEncodedProfiles(profilesEncoded!)
-                restoredAlert.addAction(okAction)
-                present(restoredAlert, animated: true)
+            guard !fileData.isEmpty else {
+                showImportResult("\(sourceURL.lastPathComponent) is empty. Export it again from the other app.")
+                return
             }
-
+            let profilePayloadData = try ProfileFileContainer.unpackedData(from: fileData)
+            let classes: [AnyClass] = [NSMutableData.self, NSMutableArray.self]
+            guard let profilesEncoded = try NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: profilePayloadData) as? NSMutableArray else {
+                showImportResult(LocalizationHelper.localizedString(forKey: "Failed to import profiles"))
+                return
+            }
+            profilesManager.importEncodedProfiles(profilesEncoded)
             profileViewRefresh()
-            // NSLog("profile test: \(UInt32(profilesEncoded?.count ?? 0))")
+            showImportResult(LocalizationHelper.localizedString(forKey: "Pofiles imported"))
         } catch {
-            restoreFailed = true
-            let failedAlert = UIAlertController(
-                title: LocalizationHelper.localizedString(forKey: ""),
-                message: LocalizationHelper.localizedString(forKey: "Failed to import profiles"),
-                preferredStyle: .alert
-            )
-            failedAlert.addAction(UIAlertAction(title: LocalizationHelper.localizedString(forKey: "OK"), style: .default))
-            present(failedAlert, animated: true)
-            profileViewRefresh()
-            // NSLog("解码失败: \(error)")
+            showImportResult(LocalizationHelper.localizedString(forKey: "Failed to import profiles")
+                             + "\n" + error.localizedDescription)
+        }
+    }
+
+    private func showImportResult(_ message: String) {
+        // Wait for the file picker or menu to close, otherwise the message is silently dropped.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self = self else { return }
+            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: LocalizationHelper.localizedString(forKey: "OK"), style: .default))
+            self.present(alert, animated: true)
         }
     }
 

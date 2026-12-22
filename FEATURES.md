@@ -33,6 +33,9 @@ Builds run on GitHub Actions on push; the IPA to install is the `VoidLink-sdk27.
 - Warns after about a minute if it stops seeing the game. Not known yet: whether it works with the phone locked.
   If not, Plan C is a watcher on the laptop + desktop that alerts through ntfy.
 - Needs Frame Pacing = Queue Buffering.
+- v1 (21 Dec 2026): tapping a file in the profile import picker did nothing on the FlareStore-signed copy. v2 opens files
+  as copies, shows import errors, and lists .bin files placed in Files > On My iPhone > VoidLink Watch. The siren also
+  works when notifications are blocked.
 
 ## Bookmarked — come back later
 - **Low-power AFK mode.** Locked-screen streaming keeps running because VoidLink has the iOS `audio`

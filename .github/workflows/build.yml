@@ -7,12 +7,12 @@ on:
     inputs:
       runner:
         description: "macOS runner image"
-        default: "macos-latest"
+        default: "macos-26-intel"
 
 jobs:
   build:
     name: Build VoidLink IPA
-    runs-on: ${{ inputs.runner || 'macos-latest' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
 
     steps:
       - name: Checkout

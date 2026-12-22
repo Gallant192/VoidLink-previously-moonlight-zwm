@@ -364,10 +364,10 @@ import UserNotifications
 
     private func start(from presenter: UIViewController) {
         prepareNotifications { allowed in
-            guard allowed else {
-                self.message(in: presenter, title: "Notifications are off",
-                             text: "Turn on notifications for this app in iOS Settings, then start watching again.")
-                return
+            if !allowed {
+                // The siren doesn't depend on notifications, so keep watching.
+                self.message(in: presenter, title: "Watching with the siren only",
+                             text: "Notifications are off or blocked, so there will be no banner and no warning if watching stops while the app is closed.")
             }
             self.queue.async { self.resetDetection() }
             let startedAt = CACurrentMediaTime()
@@ -532,10 +532,9 @@ import UserNotifications
     /// Plays the real siren for a few seconds, after a delay so the phone can be locked first.
     private func scheduleTestAlert(from presenter: UIViewController) {
         prepareNotifications { allowed in
-            guard allowed else {
-                self.message(in: presenter, title: "Notifications are off",
-                             text: "Turn on notifications for this app in iOS Settings.")
-                return
+            if !allowed {
+                self.message(in: presenter, title: "Notifications are off or blocked",
+                             text: "Only the siren will play.")
             }
             let content = UNMutableNotificationContent()
             content.title = "Anti-macro check: answer now"
