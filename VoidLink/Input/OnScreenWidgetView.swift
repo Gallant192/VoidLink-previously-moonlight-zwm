@@ -299,6 +299,8 @@ import ObjectiveC.runtime
     @objc public var autoTapRepeats: UInt32 = 0;
     private var autoTapCount: UInt32 = 0;
     private var autoTapTimer: SafeTimer?
+    /// While true, repeating buttons keep their timing but send nothing.
+    @objc public static var autoTapSuspended = false
     // Random autotap: when autoTapIntervalMax > autoTapInterval, each repeat waits a
     // random time between the two instead of using the fixed-rate timer.
     @objc public var autoTapIntervalMax: Int = 0;
@@ -824,6 +826,7 @@ import ObjectiveC.runtime
     @objc public func setupAutoTapTimer() {
         if self.widgetType == WidgetTypeEnum.button, autoTapInterval >= OnScreenWidgetView.MinAutotapInterval {
             self.autoTapTimer = SafeTimer(interval:0.001 * Double(autoTapInterval)) {
+                if OnScreenWidgetView.autoTapSuspended { return }
                 // print("timer instance \(Unmanaged.passUnretained(self.autoTapTimer!).toOpaque()), \(CACurrentMediaTime())")
                 if self.autoTapRepeats > 0 {
                     self.autoTapCount += 1
@@ -859,6 +862,12 @@ import ObjectiveC.runtime
     // Runs on randomAutoTapQueue. Fires one tap, then schedules the next one after a random wait.
     private func runRandomAutoTapTick(generation: Int) {
         guard generation == randomAutoTapGeneration, hasRandomAutoTap else { return }
+        if OnScreenWidgetView.autoTapSuspended {
+            randomAutoTapQueue.asyncAfter(deadline: .now() + 1) { [weak self] in
+                self?.runRandomAutoTapTick(generation: generation)
+            }
+            return
+        }
         var reachedRepeatLimit = false
         if autoTapRepeats > 0 {
             autoTapCount += 1

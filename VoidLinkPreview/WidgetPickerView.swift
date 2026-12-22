@@ -585,9 +585,9 @@ struct WidgetPickerView: View {
 
     private let functionalButtonOptions: [FunctionalButtonOption] = [
         FunctionalButtonOption(
-            localizationKey: "Trivia Watch",
+            localizationKey: "Popup Watch",
             cmd: "TRIVIAWATCH",
-            tip: "Watch part of the screen and alert when a popup appears",
+            tip: "Watch part of the screen and sound an alarm for the anti-macro check",
             allowsKeyboardCombination: false,
             allowsGamepadCombination: false,
             allowsSkillCombo: false,

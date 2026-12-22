@@ -2,8 +2,9 @@
 //  TriviaWatcher.swift
 //  VoidLink (personal build)
 //
-//  Watches a chosen part of the streamed picture. When a block of new text appears there and stays,
-//  it saves a picture plus the text it read, and alerts until the text is gone. It never sends input.
+//  Watches a chosen part of the streamed picture and alerts the player. The anti-macro check gets a siren
+//  that lasts until the player stops it or the popup closes; any other block of new text gets a normal alert.
+//  It never sends input: the player answers everything themselves.
 //
 
 import UIKit
@@ -53,6 +54,17 @@ import UserNotifications
             .filter { !$0.isEmpty }
     }
 
+    private enum PopupKind {
+        case antiMacro
+        case other
+    }
+
+    /// Fixed wording of the anti-macro popup. Two of them have to match, so a chat line can't set it off.
+    private static let antiMacroPhrases = [
+        "anti macro", "illegal macro", "macro program", "respond to the question", "respond to question",
+        "input it correctly", "game will be shutdown", "account recovery", "remaining count", "please input the value"
+    ]
+
     // MARK: State shared with the video decoder (guarded by lock)
 
     private let lock = NSLock()
@@ -80,12 +92,15 @@ import UserNotifications
     private var pendingWords: Set<String>?
     private var popupWords: Set<String>?
     private var popupMisses = 0
+    private var antiMacroVisible = false
 
     // MARK: Main-thread state
 
     private var healthTimer: Timer?
     private var repeatTimer: Timer?
     private var repeatCount = 0
+    private var siren: AVAudioPlayer?
+    private var alarmOverlay: AlarmOverlayView?
 
     // MARK: Video input
 
@@ -146,6 +161,16 @@ import UserNotifications
         pendingWords = nil
         popupWords = nil
         popupMisses = 0
+        antiMacroVisible = false
+    }
+
+    private static func isAntiMacro(_ lines: [String]) -> Bool {
+        let text = lines.joined(separator: " ")
+            .lowercased()
+            .components(separatedBy: CharacterSet.letters.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return antiMacroPhrases.filter { text.contains($0) }.count >= 2
     }
 
     private func examine(_ pixelBuffer: CVPixelBuffer) {
@@ -155,7 +180,7 @@ import UserNotifications
         // Cheap check first: only read the text again when the picture changed.
         let grid = brightnessGrid(of: image)
         let changed = lastGrid.map { changedFraction($0, grid) > 0.08 } ?? true
-        let mustRead = pendingWords != nil || popupWords != nil || now - lastRecognitionAt > 5
+        let mustRead = pendingWords != nil || popupWords != nil || antiMacroVisible || now - lastRecognitionAt > 5
         guard changed || mustRead else {
             locked { lastReadAt = now }
             return
@@ -167,6 +192,28 @@ import UserNotifications
         locked { lastReadAt = now }
         let words = Self.words(in: lines)
 
+        // The anti-macro check comes first: one reading is enough, whatever else is going on.
+        if Self.isAntiMacro(lines) {
+            popupMisses = 0
+            guard !antiMacroVisible else { return }
+            antiMacroVisible = true
+            pendingWords = nil
+            popupWords = nil
+            save(popup: nil, screen: nil, lines: ["Anti-macro check"])
+            DispatchQueue.main.async { self.beginAlert(.antiMacro, text: "") }
+            return
+        }
+        if antiMacroVisible {
+            popupMisses += 1
+            if popupMisses >= 2 {
+                antiMacroVisible = false
+                popupMisses = 0
+                remember(words)
+                DispatchQueue.main.async { self.popupClosed() }
+            }
+            return
+        }
+
         if let popup = popupWords {
             let stillThere = Self.overlap(of: popup, with: words) >= 0.4
             popupMisses = stillThere ? 0 : popupMisses + 1
@@ -174,7 +221,7 @@ import UserNotifications
                 popupWords = nil
                 popupMisses = 0
                 remember(words)
-                DispatchQueue.main.async { self.endAlert() }
+                DispatchQueue.main.async { self.popupClosed() }
             }
             return
         }
@@ -207,7 +254,7 @@ import UserNotifications
             popupMisses = 0
             let screen = render(pixelBuffer, area: CGRect(x: 0, y: 0, width: 1, height: 1))
             save(popup: image, screen: screen, lines: lines)
-            DispatchQueue.main.async { self.beginAlert(text: lines.joined(separator: " ")) }
+            DispatchQueue.main.async { self.beginAlert(.other, text: lines.joined(separator: " ")) }
         } else {
             pendingWords = newWords
         }
@@ -288,7 +335,7 @@ import UserNotifications
             .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
-    private func save(popup: CGImage, screen: CGImage?, lines: [String]) {
+    private func save(popup: CGImage?, screen: CGImage?, lines: [String]) {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
@@ -297,7 +344,7 @@ import UserNotifications
             try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
             // Must stay writable while the phone is locked.
             let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-            if let data = UIImage(cgImage: popup).jpegData(compressionQuality: 0.9) {
+            if let popup = popup, let data = UIImage(cgImage: popup).jpegData(compressionQuality: 0.9) {
                 try data.write(to: Self.folder.appendingPathComponent(name + "_popup.jpg"), options: options)
             }
             if let screen = screen, let data = UIImage(cgImage: screen).jpegData(compressionQuality: 0.8) {
@@ -349,7 +396,7 @@ import UserNotifications
         locked { active = false }
         healthTimer?.invalidate()
         healthTimer = nil
-        endAlert()
+        popupClosed()
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [Self.stoppedID])
         center.removeDeliveredNotifications(withIdentifiers: [Self.stoppedID])
@@ -366,8 +413,8 @@ import UserNotifications
 
     private func scheduleStoppedWarning() {
         let content = UNMutableNotificationContent()
-        content.title = "Trivia watch stopped"
-        content.body = "It can't see the game right now. Open the app to start watching again."
+        content.title = "Popup watch stopped"
+        content.body = "It can't see the game, so it would miss an anti-macro check. Open the app."
         content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 60, repeats: false)
         UNUserNotificationCenter.current().add(
@@ -388,35 +435,92 @@ import UserNotifications
         }
     }
 
-    private func beginAlert(text: String) {
+    private func beginAlert(_ kind: PopupKind, text: String) {
         guard locked({ active }) else { return }
-        repeatTimer?.invalidate()
+        endAlert()
         repeatCount = 0
-        postPopupAlert(text: text)
-        let timer = Timer(timeInterval: 4, repeats: true) { [weak self] timer in
+        if kind == .antiMacro {
+            // Repeating buttons wait, so they don't type into the answer box.
+            OnScreenWidgetView.autoTapSuspended = true
+            startSiren()
+            showOverlay()
+        }
+        postPopupAlert(kind, text: text)
+        let timer = Timer(timeInterval: kind == .antiMacro ? 3 : 4, repeats: true) { [weak self] timer in
             guard let self = self else { return timer.invalidate() }
             self.repeatCount += 1
-            // Two minutes is long enough; the last notification stays on the screen.
-            guard self.repeatCount < 30 else {
+            // Ordinary popups give up after two minutes. The anti-macro check never does.
+            guard kind == .antiMacro || self.repeatCount < 30 else {
                 timer.invalidate()
                 self.repeatTimer = nil
                 return
             }
-            self.postPopupAlert(text: text)
+            self.postPopupAlert(kind, text: text)
         }
         RunLoop.main.add(timer, forMode: .common)
         repeatTimer = timer
     }
 
+    /// Silences the alert. Repeating buttons stay paused until the popup itself is gone.
     private func endAlert() {
         repeatTimer?.invalidate()
         repeatTimer = nil
+        siren?.stop()
+        siren = nil
+        alarmOverlay?.removeFromSuperview()
+        alarmOverlay = nil
     }
 
-    private func postPopupAlert(text: String) {
+    private func popupClosed() {
+        endAlert()
+        OnScreenWidgetView.autoTapSuspended = false
+    }
+
+    private func startSiren() {
+        do {
+            // Uses the stream's playback audio session, so it is heard in silent mode too.
+            let player = try AVAudioPlayer(data: Self.sirenSound)
+            player.numberOfLoops = -1
+            player.volume = 1
+            if !player.play() { NSLog("Popup watch could not play the siren") }
+            siren = player
+        } catch {
+            NSLog("Popup watch could not load the siren: %@", error.localizedDescription)
+        }
+    }
+
+    /// One second of a two-tone siren as a 16-bit mono WAV file.
+    private static let sirenSound: Data = {
+        let rate = 22050
+        var samples = Data(capacity: rate * 2)
+        var phase = 0.0
+        for index in 0..<rate {
+            phase += (index < rate / 2 ? 960.0 : 1280.0) / Double(rate)
+            let value = Int16(sin(phase * 2 * .pi) >= 0 ? 24000 : -24000)
+            withUnsafeBytes(of: value.littleEndian) { samples.append(contentsOf: $0) }
+        }
+        var wav = Data()
+        func append32(_ value: Int) { withUnsafeBytes(of: UInt32(value).littleEndian) { wav.append(contentsOf: $0) } }
+        func append16(_ value: Int) { withUnsafeBytes(of: UInt16(value).littleEndian) { wav.append(contentsOf: $0) } }
+        wav.append(contentsOf: Array("RIFF".utf8)); append32(36 + samples.count)
+        wav.append(contentsOf: Array("WAVEfmt ".utf8)); append32(16)
+        append16(1); append16(1); append32(rate); append32(rate * 2); append16(2); append16(16)
+        wav.append(contentsOf: Array("data".utf8)); append32(samples.count)
+        wav.append(samples)
+        return wav
+    }()
+
+    private func showOverlay() {
+        guard let window = StreamFrameViewController.sharedInstance()?.viewIfLoaded?.window else { return }
+        let overlay = AlarmOverlayView(frame: window.bounds) { [weak self] in self?.endAlert() }
+        window.addSubview(overlay)
+        alarmOverlay = overlay
+    }
+
+    private func postPopupAlert(_ kind: PopupKind, text: String) {
         let content = UNMutableNotificationContent()
-        content.title = "Popup in the game"
-        content.body = String(text.prefix(300))
+        content.title = kind == .antiMacro ? "Anti-macro check: answer now" : "Popup in the game"
+        content.body = kind == .antiMacro ? "Open the stream and type the answer." : String(text.prefix(300))
         content.sound = .default
         content.categoryIdentifier = Self.categoryID
         let center = UNUserNotificationCenter.current()
@@ -425,6 +529,7 @@ import UserNotifications
         AudioServicesPlaySystemSound(kSystemSoundID_Vibrate)
     }
 
+    /// Plays the real siren for a few seconds, after a delay so the phone can be locked first.
     private func scheduleTestAlert(from presenter: UIViewController) {
         prepareNotifications { allowed in
             guard allowed else {
@@ -433,12 +538,22 @@ import UserNotifications
                 return
             }
             let content = UNMutableNotificationContent()
-            content.title = "Popup in the game"
-            content.body = "This is a test alert."
+            content.title = "Anti-macro check: answer now"
+            content.body = "This is a test."
             content.sound = .default
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false)
             UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: Self.testID, content: content, trigger: trigger))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                guard self.siren == nil else { return }
+                self.startSiren()
+                self.showOverlay()
+                let testSiren = self.siren
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                    guard let testSiren = testSiren, self.siren === testSiren else { return }
+                    self.endAlert()
+                }
+            }
         }
     }
 
@@ -469,9 +584,9 @@ import UserNotifications
                 ? "Watching, first check pending"
                 : "Watching, last check \(Int(CACurrentMediaTime() - state.1)) s ago"
         }
-        let menu = UIAlertController(title: "Trivia watch", message: "\(status)\nSaved popups: \(savedCount)",
+        let menu = UIAlertController(title: "Popup watch", message: "\(status)\nSaved popups: \(savedCount)",
                                      preferredStyle: .alert)
-        if repeatTimer != nil {
+        if repeatTimer != nil || siren != nil {
             menu.addAction(UIAlertAction(title: "Stop this alert", style: .default) { _ in self.endAlert() })
         }
         if state.0 {
@@ -480,7 +595,7 @@ import UserNotifications
             menu.addAction(UIAlertAction(title: "Start watching", style: .default) { _ in self.start(from: presenter) })
         }
         menu.addAction(UIAlertAction(title: "Set watch area", style: .default) { _ in self.chooseArea(from: presenter) })
-        menu.addAction(UIAlertAction(title: "Only alert on certain words", style: .default) { _ in
+        menu.addAction(UIAlertAction(title: "Filter other popups by words", style: .default) { _ in
             self.editKeywords(from: presenter)
         })
         menu.addAction(UIAlertAction(title: "Saved popups", style: .default) { _ in
@@ -488,7 +603,7 @@ import UserNotifications
             list.modalPresentationStyle = .overFullScreen
             presenter.present(list, animated: true)
         })
-        menu.addAction(UIAlertAction(title: "Test alert in 5 seconds", style: .default) { _ in
+        menu.addAction(UIAlertAction(title: "Test siren in 5 seconds", style: .default) { _ in
             self.scheduleTestAlert(from: presenter)
         })
         menu.addAction(UIAlertAction(title: "Close", style: .cancel))
@@ -497,8 +612,8 @@ import UserNotifications
 
     private func editKeywords(from presenter: UIViewController) {
         let alert = UIAlertController(
-            title: "Only alert on certain words",
-            message: "Alert when the area shows any of these words, separated by commas. Leave empty to alert on any new block of text.",
+            title: "Filter other popups by words",
+            message: "Anti-macro checks always alert. For anything else, alert only when it shows one of these words, separated by commas. Leave empty to alert on any new block of text.",
             preferredStyle: .alert)
         alert.addTextField { field in
             field.text = UserDefaults.standard.string(forKey: Self.keywordsKey)
@@ -539,6 +654,60 @@ import UserNotifications
         alert.addAction(UIAlertAction(title: "OK", style: .cancel))
         presenter.present(alert, animated: true)
     }
+}
+
+// MARK: - On-screen alarm
+
+/// Flashing red frame with a stop button. Touches anywhere else go through to the stream.
+final class AlarmOverlayView: UIView {
+    private let stopButton = UIButton(type: .system)
+    private let frameLayer = CALayer()
+    private let onStop: () -> Void
+
+    init(frame: CGRect, onStop: @escaping () -> Void) {
+        self.onStop = onStop
+        super.init(frame: frame)
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        frameLayer.borderColor = UIColor.systemRed.cgColor
+        frameLayer.borderWidth = 14
+        layer.addSublayer(frameLayer)
+        let flash = CABasicAnimation(keyPath: "opacity")
+        flash.fromValue = 1.0
+        flash.toValue = 0.3
+        flash.duration = 0.5
+        flash.autoreverses = true
+        flash.repeatCount = .infinity
+        flash.isRemovedOnCompletion = false
+        frameLayer.add(flash, forKey: "flash")
+
+        stopButton.setTitle("Anti-macro check. Stop alarm", for: .normal)
+        stopButton.setTitleColor(.white, for: .normal)
+        stopButton.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+        stopButton.backgroundColor = UIColor(red: 0.7, green: 0, blue: 0, alpha: 1)
+        stopButton.layer.cornerRadius = 12
+        stopButton.contentEdgeInsets = UIEdgeInsets(top: 12, left: 20, bottom: 12, right: 20)
+        stopButton.addTarget(self, action: #selector(stopTapped), for: .touchUpInside)
+        stopButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stopButton)
+        NSLayoutConstraint.activate([
+            stopButton.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 20),
+            stopButton.centerXAnchor.constraint(equalTo: centerXAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        frameLayer.frame = bounds
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+
+    @objc private func stopTapped() { onStop() }
 }
 
 // MARK: - Choosing the area
