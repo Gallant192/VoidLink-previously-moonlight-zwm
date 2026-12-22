@@ -29,7 +29,8 @@ Builds run on GitHub Actions on push; the IPA to install is the `VoidLink-sdk27.
   wording shows up: looping siren (media volume, ignores silent mode), notification + vibration every 3 s, flashing
   red frame with a stop button. Lasts until stopped or the popup closes. Autotap buttons pause while it is open.
 - Alert only, on purpose: it is a CAPTCHA, so the user answers it. No solving, and no picture of it is saved.
-- Second: any other new block of text (trivia) gets a normal alert for up to 2 minutes and is saved with a picture.
+- Second: a popup containing "trivia alert" gets a normal alert for up to 2 minutes and is saved with a picture.
+  Nothing else alerts (v4, 22 Dec 2026; "any new text" caused too many false alarms).
 - Warns after about a minute if it stops seeing the game. Not known yet: whether it works with the phone locked.
   If not, Plan C is a watcher on the laptop + desktop that alerts through ntfy.
 - Needs Frame Pacing = Queue Buffering.

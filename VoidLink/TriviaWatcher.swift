@@ -2,8 +2,8 @@
 //  TriviaWatcher.swift
 //  VoidLink (personal build)
 //
-//  Watches a chosen part of the streamed picture and alerts the player. The anti-macro check gets a siren
-//  that lasts until the player stops it or the popup closes; any other block of new text gets a normal alert.
+//  Watches a chosen part of the streamed picture and alerts the player for two popups only: the anti-macro
+//  check (alarm until stopped or closed) and the trivia alert (normal alert, two minutes at most).
 //  It never sends input: the player answers everything themselves.
 //
 
@@ -21,7 +21,6 @@ import UniformTypeIdentifiers
     // MARK: Settings
 
     private static let areaKey = "triviaWatchArea"
-    private static let keywordsKey = "triviaWatchKeywords"
     private static let soundKey = "popupWatchSound"
     private static let popupID = "trivia-popup"
     private static let stoppedID = "trivia-stopped"
@@ -29,7 +28,6 @@ import UniformTypeIdentifiers
     private static let stopActionID = "trivia-stop-alert"
 
     private let sampleInterval: CFTimeInterval = 1.0
-    private let minimumNewLetters = 20
     private let maximumSavedPopups = 100
 
     /// Watched area as fractions of the video, origin at the top left.
@@ -87,17 +85,9 @@ import UniformTypeIdentifiers
         set { UserDefaults.standard.set(newValue.stored, forKey: Self.soundKey) }
     }
 
-    private var keywords: [String] {
-        (UserDefaults.standard.string(forKey: Self.keywordsKey) ?? "")
-            .lowercased()
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-    }
-
     private enum PopupKind {
         case antiMacro
-        case other
+        case trivia
     }
 
     /// Fixed wording of the anti-macro popup. Two of them have to match, so a chat line can't set it off.
@@ -105,6 +95,8 @@ import UniformTypeIdentifiers
         "anti macro", "illegal macro", "macro program", "respond to the question", "respond to question",
         "input it correctly", "game will be shutdown", "account recovery", "remaining count", "please input the value"
     ]
+
+    private static let triviaPhrase = "trivia alert"
 
     // MARK: State shared with the video decoder (guarded by lock)
 
@@ -129,11 +121,8 @@ import UniformTypeIdentifiers
     private lazy var imageContext = CIContext(options: [.useSoftwareRenderer: true])
     private var lastGrid: [UInt8]?
     private var lastRecognitionAt: CFTimeInterval = 0
-    private var recentWords: [Set<String>] = []
-    private var pendingWords: Set<String>?
-    private var popupWords: Set<String>?
+    private var visiblePopup: PopupKind?
     private var popupMisses = 0
-    private var antiMacroVisible = false
 
     // MARK: Main-thread state
 
@@ -200,20 +189,18 @@ import UniformTypeIdentifiers
     private func resetDetection() {
         lastGrid = nil
         lastRecognitionAt = 0
-        recentWords = []
-        pendingWords = nil
-        popupWords = nil
+        visiblePopup = nil
         popupMisses = 0
-        antiMacroVisible = false
     }
 
-    private static func isAntiMacro(_ lines: [String]) -> Bool {
-        let text = lines.joined(separator: " ")
-            .lowercased()
-            .components(separatedBy: CharacterSet.letters.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        return antiMacroPhrases.filter { text.contains($0) }.count >= 2
+    private static func popupKind(in lines: [String]) -> PopupKind? {
+        // Compare letters only, because text recognition sometimes drops spaces or punctuation.
+        func letters(_ text: String) -> String {
+            text.lowercased().filter { $0.isASCII && $0.isLetter }
+        }
+        let text = letters(lines.joined())
+        if antiMacroPhrases.filter({ text.contains(letters($0)) }).count >= 2 { return .antiMacro }
+        return text.contains(letters(triviaPhrase)) ? .trivia : nil
     }
 
     private func examine(_ pixelBuffer: CVPixelBuffer) {
@@ -223,7 +210,7 @@ import UniformTypeIdentifiers
         // Cheap check first: only read the text again when the picture changed.
         let grid = brightnessGrid(of: image)
         let changed = lastGrid.map { changedFraction($0, grid) > 0.08 } ?? true
-        let mustRead = pendingWords != nil || popupWords != nil || antiMacroVisible || now - lastRecognitionAt > 5
+        let mustRead = visiblePopup != nil || now - lastRecognitionAt > 5
         guard changed || mustRead else {
             locked { lastReadAt = now }
             return
@@ -233,79 +220,34 @@ import UniformTypeIdentifiers
         lastGrid = grid
         lastRecognitionAt = now
         locked { lastReadAt = now }
-        let words = Self.words(in: lines)
 
-        // The anti-macro check comes first: one reading is enough, whatever else is going on.
-        if Self.isAntiMacro(lines) {
-            popupMisses = 0
-            guard !antiMacroVisible else { return }
-            antiMacroVisible = true
-            pendingWords = nil
-            popupWords = nil
-            save(popup: nil, screen: nil, lines: ["Anti-macro check"])
-            DispatchQueue.main.async { self.beginAlert(.antiMacro, text: "") }
-            return
-        }
-        if antiMacroVisible {
+        guard let kind = Self.popupKind(in: lines) else {
+            guard visiblePopup != nil else { return }
+            // Two readings in a row without it, so one bad reading doesn't end the alert.
             popupMisses += 1
             if popupMisses >= 2 {
-                antiMacroVisible = false
+                visiblePopup = nil
                 popupMisses = 0
-                remember(words)
                 DispatchQueue.main.async { self.popupClosed() }
             }
             return
         }
 
-        if let popup = popupWords {
-            let stillThere = Self.overlap(of: popup, with: words) >= 0.4
-            popupMisses = stillThere ? 0 : popupMisses + 1
-            if popupMisses >= 2 {
-                popupWords = nil
-                popupMisses = 0
-                remember(words)
-                DispatchQueue.main.async { self.popupClosed() }
-            }
-            return
-        }
-
-        // The first reading is only used to learn what normally sits in this area.
-        guard !recentWords.isEmpty else {
-            remember(words)
-            return
-        }
-
-        let known = recentWords.reduce(into: Set<String>()) { $0.formUnion($1) }
-        let newWords = words.subtracting(known)
-        let requiredWords = keywords
-        let fullText = lines.joined(separator: " ").lowercased()
-        let hasNewText = newWords.reduce(0) { $0 + $1.count } >= minimumNewLetters
-        let matches = requiredWords.isEmpty
-            ? hasNewText
-            : !newWords.isEmpty && requiredWords.contains { fullText.contains($0) }
-
-        guard matches else {
-            pendingWords = nil
-            remember(words)
-            return
-        }
-
-        // The same text has to be there on two readings, which ignores damage numbers and name tags.
-        if let pending = pendingWords, Self.overlap(of: pending, with: newWords) >= 0.5 {
-            pendingWords = nil
-            popupWords = newWords
-            popupMisses = 0
+        popupMisses = 0
+        guard visiblePopup != kind else { return }
+        visiblePopup = kind
+        switch kind {
+        case .antiMacro:
+            save(popup: nil, screen: nil, lines: ["Anti-macro check"])
+            DispatchQueue.main.async { self.beginAlert(.antiMacro, text: "") }
+        case .trivia:
             let screen = render(pixelBuffer, area: CGRect(x: 0, y: 0, width: 1, height: 1))
             save(popup: image, screen: screen, lines: lines)
-            DispatchQueue.main.async { self.beginAlert(.other, text: lines.joined(separator: " ")) }
-        } else {
-            pendingWords = newWords
+            DispatchQueue.main.async {
+                self.popupClosed()
+                self.beginAlert(.trivia, text: lines.joined(separator: " "))
+            }
         }
-    }
-
-    private func remember(_ words: Set<String>) {
-        recentWords.append(words)
-        if recentWords.count > 10 { recentWords.removeFirst() }
     }
 
     private func recognizeText(in image: CGImage) -> [String]? {
@@ -324,18 +266,6 @@ import UniformTypeIdentifiers
             guard let best = observation.topCandidates(1).first, best.confidence >= 0.3 else { return nil }
             return best.string
         }
-    }
-
-    private static func words(in lines: [String]) -> Set<String> {
-        Set(lines.joined(separator: " ")
-            .lowercased()
-            .components(separatedBy: CharacterSet.letters.inverted)
-            .filter { $0.count >= 3 })
-    }
-
-    private static func overlap(of expected: Set<String>, with actual: Set<String>) -> Double {
-        guard !expected.isEmpty else { return 0 }
-        return Double(expected.intersection(actual).count) / Double(expected.count)
     }
 
     private func brightnessGrid(of image: CGImage) -> [UInt8] {
@@ -492,7 +422,7 @@ import UniformTypeIdentifiers
         let timer = Timer(timeInterval: kind == .antiMacro ? 3 : 4, repeats: true) { [weak self] timer in
             guard let self = self else { return timer.invalidate() }
             self.repeatCount += 1
-            // Ordinary popups give up after two minutes. The anti-macro check never does.
+            // Trivia gives up after two minutes. The anti-macro check never does.
             guard kind == .antiMacro || self.repeatCount < 30 else {
                 timer.invalidate()
                 self.repeatTimer = nil
@@ -699,7 +629,7 @@ import UniformTypeIdentifiers
 
     private func postPopupAlert(_ kind: PopupKind, text: String, isTest: Bool = false) {
         let content = UNMutableNotificationContent()
-        content.title = kind == .antiMacro ? "Anti-macro check: answer now" : "Popup in the game"
+        content.title = kind == .antiMacro ? "Anti-macro check: answer now" : "Trivia alert"
         content.body = kind == .antiMacro ? "Open the stream and type the answer." : String(text.prefix(300))
         if isTest { content.body = "This is a test." }
         // While the alarm is playing, a notification sound on top would only add noise.
@@ -783,9 +713,6 @@ import UniformTypeIdentifiers
         menu.addAction(UIAlertAction(title: "Alarm sound: \(alarmSound.title)", style: .default) { _ in
             self.chooseSound(from: presenter)
         })
-        menu.addAction(UIAlertAction(title: "Filter other popups by words", style: .default) { _ in
-            self.editKeywords(from: presenter)
-        })
         menu.addAction(UIAlertAction(title: "Saved popups", style: .default) { _ in
             let list = UINavigationController(rootViewController: TriviaSavedPopupsViewController(style: .plain))
             list.modalPresentationStyle = .overFullScreen
@@ -796,23 +723,6 @@ import UniformTypeIdentifiers
         })
         menu.addAction(UIAlertAction(title: "Close", style: .cancel))
         presenter.present(menu, animated: true)
-    }
-
-    private func editKeywords(from presenter: UIViewController) {
-        let alert = UIAlertController(
-            title: "Filter other popups by words",
-            message: "Anti-macro checks always alert. For anything else, alert only when it shows one of these words, separated by commas. Leave empty to alert on any new block of text.",
-            preferredStyle: .alert)
-        alert.addTextField { field in
-            field.text = UserDefaults.standard.string(forKey: Self.keywordsKey)
-            field.placeholder = "trivia, quiz"
-            field.autocapitalizationType = .none
-        }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Save", style: .default) { [weak alert] _ in
-            UserDefaults.standard.set(alert?.textFields?.first?.text ?? "", forKey: Self.keywordsKey)
-        })
-        presenter.present(alert, animated: true)
     }
 
     private func chooseArea(from presenter: UIViewController) {
